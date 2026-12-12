@@ -1,6 +1,11 @@
 # Doodle Guesser ✎
 
-**Live demo:** _add your GitHub Pages link here_  ·  _add `results/demo.gif` here_
+**Live demo: [chloe332.github.io/doodle-guesser](https://chloe332.github.io/doodle-guesser/)**
+
+<!-- TODO: record a GIF of someone drawing, save as results/demo.gif, then uncomment:
+![demo](results/demo.gif) -->
+
+Collect mode for the real-user test: [chloe332.github.io/doodle-guesser/?collect=1](https://chloe332.github.io/doodle-guesser/?collect=1)
 
 Draw on a canvas and a 97k‑parameter CNN guesses your doodle live, showing its top‑3 guesses
 after every stroke. The model runs entirely in your browser with ONNX Runtime Web: there is no
