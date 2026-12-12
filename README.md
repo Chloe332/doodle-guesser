@@ -74,6 +74,8 @@ _Drawings by friends are used with their permission and are not published._
 
 ## How it works
 
+> Full walkthrough of every stage and every file: **[HOW_IT_WORKS.md](HOW_IT_WORKS.md)**
+
 ### Data (`train/download.py`)
 30 classes from the [Quick, Draw! dataset](https://github.com/googlecreativelab/quickdraw-dataset)
 (see `classes.txt`): a mix of distinctive shapes (sun, ladder) and look‑alikes (cat/dog/lion/tiger,
