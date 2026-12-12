@@ -1,0 +1,17 @@
+wide: 378,270 params on mps
+epoch  1  loss 1.164  train 0.678  val 0.799  (191s)  * saved
+epoch  2  loss 0.723  train 0.791  val 0.818  (230s)  * saved
+epoch  3  loss 0.637  train 0.814  val 0.837  (237s)  * saved
+epoch  4  loss 0.590  train 0.828  val 0.858  (203s)  * saved
+epoch  5  loss 0.556  train 0.837  val 0.854  (196s)
+epoch  6  loss 0.529  train 0.845  val 0.865  (187s)  * saved
+epoch  7  loss 0.508  train 0.851  val 0.883  (142s)  * saved
+epoch  8  loss 0.493  train 0.855  val 0.882  (153s)
+epoch  9  loss 0.480  train 0.858  val 0.885  (138s)  * saved
+epoch 10  loss 0.467  train 0.862  val 0.890  (164s)  * saved
+epoch 11  loss 0.458  train 0.865  val 0.893  (147s)  * saved
+epoch 12  loss 0.451  train 0.867  val 0.894  (139s)  * saved
+epoch 13  loss 0.447  train 0.868  val 0.894  (138s)
+epoch 14  loss 0.443  train 0.869  val 0.895  (136s)  * saved
+epoch 15  loss 0.441  train 0.870  val 0.895  (33913s)
+best val acc 0.8949 -> /Users/chloehallaert/Downloads/Personal Projects/doodle_guesser/checkpoints/wide.pt

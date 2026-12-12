@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Doodle Guesser</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- ONNX Runtime Web: runs the exported model in the browser via WebAssembly. -->
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Doodle Guesser</h1>
+      <p class="sub">Draw one of 30 things. A 97k-parameter neural net guesses it live, right in your browser.</p>
+    </header>
+
+    <section class="board">
+      <div class="paper-wrap">
+        <div id="prompt" class="prompt" hidden></div>
+        <canvas id="pad" width="280" height="280" aria-label="Drawing canvas"></canvas>
+        <div class="tools">
+          <button id="undo" type="button">Undo</button>
+          <button id="clear" type="button">Clear</button>
+        </div>
+      </div>
+
+      <aside class="side">
+        <p id="verdict" class="verdict">Loading model…</p>
+        <ol id="guesses" class="guesses"></ol>
+
+        <div class="preview">
+          <canvas id="preview" width="28" height="28" aria-label="What the model sees"></canvas>
+          <p>What the model sees<br><span id="timing" class="muted">–</span></p>
+        </div>
+
+        <div id="collect" class="collect" hidden>
+          <p><strong>Collect mode</strong>: <span id="collect-count">0</span> saved</p>
+          <button id="save" type="button">Save drawing &amp; next</button>
+          <button id="skip" type="button">Skip</button>
+          <button id="download" type="button">Download JSON</button>
+        </div>
+      </aside>
+    </section>
+
+    <details class="classes">
+      <summary>Things it knows</summary>
+      <p id="class-list"></p>
+    </details>
+
+    <footer>
+      <button id="bench" type="button" class="link">Run latency benchmark (100×)</button>
+      <span id="bench-out"></span>
+      <p>Trained on the <a href="https://github.com/googlecreativelab/quickdraw-dataset">Quick, Draw! dataset</a>
+        by Google Creative Lab (CC BY 4.0). Runs with <a href="https://onnxruntime.ai/docs/tutorials/web/">ONNX Runtime Web</a>;
+        nothing you draw leaves your device.</p>
+    </footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+torch>=2.2
+torchvision
+numpy
+scikit-learn
+matplotlib
+onnx
+onnxruntime
