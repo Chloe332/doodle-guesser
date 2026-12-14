@@ -85,7 +85,7 @@ doodle_guesser/
 │   ├── index.html            Page structure; loads ONNX Runtime Web from a CDN
 │   ├── app.js                Drawing, preprocessing, inference, UI, collect mode
 │   ├── style.css             Look and feel
-│   ├── classes.txt           Copy of ../classes.txt (written by export.py)
+│   ├── classes.txt           Labels from the checkpoint (written by export.py)
 │   ├── doodle.onnx           The trained tiny CNN, FP32 (default)
 │   └── doodle_int8.onnx      Same model quantised to INT8 (?model=int8)
 │
@@ -383,7 +383,17 @@ weights. **ONNX Runtime Web** can then run that graph in any browser using WebAs
      ("dynamic") approach uses `ConvInteger`, which browsers may not support.
    - `per_channel=True` gives every conv filter its own scale, which preserves accuracy.
    - Result: **379 KB → 108 KB, accuracy 86.53% → 86.44%**.
-5. **Copy `classes.txt` into `web/`**, so the website has the label list next to the model.
+   - **Checked like the FP32 model:** it must agree with FP32 on at least 97% of the 600 test
+     images and lose at most 1.5 accuracy points, or the export stops.
+5. **Write `classes.txt`** from the label list stored in the checkpoint, so the website's labels
+   are exactly the ones the model was trained with. If the repo's `classes.txt` has changed since
+   training, the export stops: the checkpoint is stale.
+
+**Nothing in `web/` changes until every check passes.** That folder is what gets deployed, so all
+three files are built in a temporary folder first and moved into place at the end. A failed
+check leaves the old, working files untouched. Both models are also checked against what
+`app.js` expects: an input named `input` [batch,1,28,28] and an output named `logits` with one
+score per label.
 
 ---
 
@@ -453,7 +463,12 @@ there explains almost every "good test accuracy, bad app" problem.
   **once**. `numThreads = 1`, because GitHub Pages can't send the security headers that
   multi-threaded WebAssembly needs (and for a model this small, threads don't help).
 - `runModel()` wraps the 784 floats in an `ort.Tensor` of shape `[1,1,28,28]` and calls
-  `session.run({ input })`. Back come 30 raw scores (**logits**).
+  `session.run({ input })`. Back come 30 raw scores (**logits**). Every run goes through one
+  queue, because ONNX Runtime Web throws "Session already started" if two runs overlap (for
+  example, drawing while the benchmark runs).
+- **Start-up check:** the model and `classes.txt` are exported separately, so on load the app
+  does one blank run and checks that the number of outputs equals the number of labels. If they
+  differ, or `classes.txt` is missing, it shows an error instead of guessing with the wrong names.
 - `softmax()` turns the logits into probabilities that sum to 1 (subtracting the max first
   avoids overflow in `exp`).
 - **When it runs:** on every `pointerup` (end of a stroke), and at most every 300 ms while drawing.
@@ -471,8 +486,12 @@ there explains almost every "good test accuracy, bad app" problem.
 #### 5. Collect mode (`?collect=1`)
 - Shows a random prompt, like the original game ("Draw a **lion**").
 - **Save drawing & next** stores `{label, pixels[784], model, timestamp}` in the browser's
-  `localStorage`. These are the exact numbers the model saw, not a screenshot.
-- **Skip** gives a new prompt; **Download JSON** downloads everything saved so far as one file.
+  `localStorage`. The pixels are the model input for what's on the canvas at the moment you press
+  Save (the same preprocessing the model sees), not a screenshot. They're computed fresh rather
+  than taken from the last prediction, which can lag one stroke behind.
+- If storage is full or the saved data can't be read, Save says so and writes nothing, so
+  earlier drawings are never overwritten.
+- **Skip** gives a new prompt; **Download JSON** downloads exactly what's stored as one file.
 - Nothing is uploaded anywhere. Each person downloads their own file and sends it to you.
 
 ### `style.css`: the look
@@ -532,13 +551,13 @@ Note: `data/splits.npz` is needed for retraining, so keep it until you've finish
 |---|---|---|---|
 | `classes.txt` | The 30 labels, one per line | Order = class index 0–29 | To change categories (then re-download, retrain, export) |
 | `requirements.txt` | Python dependencies | torch, torchvision, numpy, scikit-learn, matplotlib, onnx, onnxruntime | Adding a library |
-| `.gitignore` | Files git ignores | `.venv/ data/ checkpoints/ __pycache__/` | Rarely |
+| `.gitignore` | Files git ignores | `.venv/ data/ checkpoints/ __pycache__/ .export-*/` | Rarely |
 | `train/download.py` | Data fetch + split | `fetch_and_sample`, `save_sample_grid`, `N_TRAIN/N_VAL/N_TEST`, `SEED` | Changing sample sizes |
 | `train/dataset.py` | Data loading + augmentation | `load_splits`, `to_float`, `augment` | The real-user "stronger augmentation" fix |
 | `train/models.py` | Model definitions | `DoodleCNN`, `LogReg`, `build`, `n_params` | Trying a different architecture |
 | `train/train.py` | Training loop | `pick_device`, `accuracy`, AdamW + cosine, best-checkpoint save | Changing hyperparameters (or use CLI flags) |
 | `train/evaluate.py` | All measurement + plots | `topk`, `plot_confusion`, `worst_pairs`, `plot_pairs`, `plot_curves`, `load_real_user` | Adding a new metric |
-| `train/export.py` | PyTorch → ONNX → INT8 | export, PyTorch-vs-ONNX check, `quantize_static`, copies classes.txt | Exporting a different checkpoint (`--model wide`) |
+| `train/export.py` | PyTorch → ONNX → INT8 | export, PyTorch-vs-ONNX and INT8 checks, `quantize_static`, writes classes.txt; replaces web/ files only if all checks pass | Exporting a different checkpoint (`--model wide`) |
 | `web/index.html` | Page layout | Canvas, buttons, guess list, preview, collect panel, credits, CDN script tag | Changing text or layout |
 | `web/app.js` | The whole app logic | Drawing, `preprocess`, `predict`, `showGuesses`, benchmark, collect mode | Tuning preprocessing constants, adding features |
 | `web/style.css` | Styling | Colours in `:root`, grid layout, bar styles | Visual changes |

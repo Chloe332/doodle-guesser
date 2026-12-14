@@ -32,6 +32,7 @@ let session = null;
 let classes = [];
 let strokes = [];      // [[ [x,y], [x,y], ... ], ...] in canvas coordinates
 let current = null;    // stroke being drawn
+let activePointer = null; // pointerId that owns `current`; other fingers are ignored mid-stroke
 let lastLive = 0;
 let busy = false;
 let pending = false;   // a prediction was requested while one was running
@@ -63,14 +64,16 @@ function redraw() {
 
 pad.addEventListener("pointerdown", (e) => {
   e.preventDefault();
+  if (current) return; // a second finger while one stroke is in progress
   try { pad.setPointerCapture(e.pointerId); } catch { /* not a live pointer (e.g. synthetic) */ }
+  activePointer = e.pointerId;
   current = [canvasPoint(e)];
   strokes.push(current);
   redraw();
 });
 
 pad.addEventListener("pointermove", (e) => {
-  if (!current) return;
+  if (!current || e.pointerId !== activePointer) return;
   // Coalesced events give smoother lines on fast pen/touch input.
   const co = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
   for (const ev of co.length ? co : [e]) current.push(canvasPoint(ev));
@@ -79,9 +82,10 @@ pad.addEventListener("pointermove", (e) => {
   if (now - lastLive > LIVE_EVERY_MS) { lastLive = now; predict(); }
 });
 
-function endStroke() {
-  if (!current) return;
+function endStroke(e) {
+  if (!current || e.pointerId !== activePointer) return;
   current = null;
+  activePointer = null;
   predict();
 }
 pad.addEventListener("pointerup", endStroke);
@@ -154,10 +158,18 @@ function softmax(logits) {
   return e.map((v) => v / s);
 }
 
-async function runModel(input) {
-  const tensor = new ort.Tensor("float32", input, [1, 1, 28, 28]);
-  const out = await session.run({ input: tensor });
-  return Array.from(out.logits.data);
+// ONNX Runtime Web rejects overlapping run() calls on one session ("Session already
+// started"), so every caller (live prediction, benchmark, start-up check) goes through
+// this queue: at most one run is in flight at a time.
+let runQueue = Promise.resolve();
+function runModel(input) {
+  const run = runQueue.then(async () => {
+    const tensor = new ort.Tensor("float32", input, [1, 1, 28, 28]);
+    const out = await session.run({ input: tensor });
+    return Array.from(out.logits.data);
+  });
+  runQueue = run.catch(() => {}); // one failed run must not block the ones after it
+  return run;
 }
 
 async function predict() {
@@ -174,6 +186,11 @@ async function predict() {
     const ms = performance.now() - t0;
     timingEl.textContent = `${ms.toFixed(1)} ms per prediction`;
     showGuesses(probs);
+  } catch (err) {
+    // Don't leave the previous drawing's guesses on screen as if they were current.
+    console.error(err);
+    verdictEl.textContent = "Something went wrong while guessing. Try Clear.";
+    guessesEl.replaceChildren();
   } finally {
     busy = false;
     if (pending) { pending = false; predict(); }
@@ -184,7 +201,14 @@ async function predict() {
 
 function showIdle() {
   verdictEl.textContent = COLLECT ? "Draw the prompt above." : "Start drawing…";
-  guessesEl.innerHTML = "";
+  guessesEl.replaceChildren();
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
 }
 
 function showGuesses(probs) {
@@ -192,30 +216,47 @@ function showGuesses(probs) {
   const [p0, i0] = top[0];
   const name = classes[i0];
   verdictEl.textContent = p0 >= CONFIDENT ? `I think it's ${article(name)} ${name}!` : "Hmm… keep going";
-  guessesEl.innerHTML = top.map(([p, i]) => `
-    <li>
-      <span class="label">${classes[i]}</span>
-      <span class="bar"><span style="width:${(p * 100).toFixed(1)}%"></span></span>
-      <span class="pct">${Math.round(p * 100)}%</span>
-    </li>`).join("");
+  // Labels go in as text, never as HTML.
+  guessesEl.replaceChildren(...top.map(([p, i]) => {
+    const li = el("li");
+    const bar = el("span", "bar");
+    const fill = el("span");
+    fill.style.width = `${(p * 100).toFixed(1)}%`;
+    bar.append(fill);
+    li.append(el("span", "label", classes[i]), bar, el("span", "pct", `${Math.round(p * 100)}%`));
+    return li;
+  }));
 }
 
 function article(w) { return /^[aeiou]/i.test(w) ? "an" : "a"; }
 
 // Latency benchmark: median of 100 runs on the current (or a blank) input.
-document.getElementById("bench").onclick = async () => {
-  if (!session) return;
-  const input = lastInput || new Float32Array(784);
-  const times = [];
-  for (let i = 0; i < 150; i++) await runModel(input); // warm-up: WASM is slow for the first ~100 runs
-  for (let i = 0; i < 100; i++) {
-    const t0 = performance.now();
-    await runModel(input);
-    times.push(performance.now() - t0);
+// Runs share the queue in runModel, so drawing during a benchmark is safe (those runs
+// just wait their turn, and a run that waited shows up as a slower time).
+const benchBtn = document.getElementById("bench");
+const benchOut = document.getElementById("bench-out");
+benchBtn.onclick = async () => {
+  if (!session || benchBtn.disabled) return;
+  benchBtn.disabled = true;
+  benchOut.textContent = "running…";
+  try {
+    const input = lastInput || new Float32Array(784);
+    const times = [];
+    for (let i = 0; i < 150; i++) await runModel(input); // warm-up: WASM is slow for the first ~100 runs
+    for (let i = 0; i < 100; i++) {
+      const t0 = performance.now();
+      await runModel(input);
+      times.push(performance.now() - t0);
+    }
+    times.sort((a, b) => a - b);
+    benchOut.textContent =
+      `median ${times[50].toFixed(2)} ms, p90 ${times[90].toFixed(2)} ms (${MODEL_URL}, ${navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/)?.[0] || "browser"})`;
+  } catch (err) {
+    console.error(err);
+    benchOut.textContent = "benchmark failed (see console)";
+  } finally {
+    benchBtn.disabled = false;
   }
-  times.sort((a, b) => a - b);
-  document.getElementById("bench-out").textContent =
-    `median ${times[50].toFixed(2)} ms, p90 ${times[90].toFixed(2)} ms (${MODEL_URL}, ${navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/)?.[0] || "browser"})`;
 };
 
 // ---------- 5. collect mode: the real-user test ----------
@@ -227,31 +268,64 @@ function nextPrompt() {
   target = classes[Math.floor(Math.random() * classes.length)];
   const el = document.getElementById("prompt");
   el.hidden = false;
-  el.innerHTML = `Draw ${article(target)} <strong>${target}</strong>`;
+  el.replaceChildren(`Draw ${article(target)} `, Object.assign(document.createElement("strong"), { textContent: target }));
   strokes = []; redraw(); predict();
 }
 
-function saved() { return JSON.parse(localStorage.getItem(STORE) || "[]"); }
+// Throws if the stored value isn't a JSON list: callers must not overwrite it then,
+// or a corrupt store would silently replace every drawing collected so far.
+function saved() {
+  const raw = localStorage.getItem(STORE);
+  if (raw === null) return [];
+  const all = JSON.parse(raw);
+  if (!Array.isArray(all)) throw new Error("stored drawings are not a list");
+  return all;
+}
 
 function setupCollect() {
+  const status = document.getElementById("collect-status");
+  const countEl = document.getElementById("collect-count");
+  const saveBtn = document.getElementById("save");
   document.getElementById("collect").hidden = false;
-  document.getElementById("collect-count").textContent = saved().length;
-  document.getElementById("save").onclick = () => {
-    if (!lastInput || strokes.length === 0) return;
-    const all = saved();
-    all.push({ label: target, pixels: Array.from(lastInput, (v) => +v.toFixed(4)),
-               model: MODEL_URL, ts: new Date().toISOString() });
-    localStorage.setItem(STORE, JSON.stringify(all));
-    document.getElementById("collect-count").textContent = all.length;
+  try {
+    countEl.textContent = saved().length;
+  } catch (err) {
+    console.error(err);
+    saveBtn.disabled = true;
+    status.textContent = "Saved drawings can't be read, so saving is off to avoid overwriting them. Download JSON to keep what's there.";
+  }
+  saveBtn.onclick = () => {
+    if (current || strokes.length === 0) return;
+    // Preprocess the strokes on screen now. lastInput can be one prediction behind
+    // (e.g. the final stroke's prediction is still queued), which would save a
+    // drawing with strokes missing.
+    const pixels = preprocess();
+    let all;
+    try {
+      all = saved();
+      all.push({ label: target, pixels: Array.from(pixels, (v) => +v.toFixed(4)),
+                 model: MODEL_URL, ts: new Date().toISOString() });
+      localStorage.setItem(STORE, JSON.stringify(all));
+    } catch (err) {
+      console.error(err);
+      status.textContent = err.name === "QuotaExceededError"
+        ? "Not saved: browser storage is full. Download JSON, then clear this site's data to keep going."
+        : "Not saved: stored drawings can't be read. Download JSON to keep what's there.";
+      return; // keep the drawing on screen; nothing was written
+    }
+    status.textContent = "";
+    countEl.textContent = all.length;
     nextPrompt();
   };
   document.getElementById("skip").onclick = nextPrompt;
   document.getElementById("download").onclick = () => {
-    const blob = new Blob([JSON.stringify(saved())], { type: "application/json" });
+    // Exactly what's stored, even if it doesn't parse, so nothing is lost.
+    const blob = new Blob([localStorage.getItem(STORE) ?? "[]"], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `real_user_${Date.now()}.json`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   nextPrompt();
 }
@@ -264,18 +338,33 @@ async function init() {
   try {
     ort.env.wasm.numThreads = 1; // GitHub Pages can't enable cross-origin isolation for threads
     const [txt, sess] = await Promise.all([
-      fetch("classes.txt").then((r) => r.text()),
+      // fetch() doesn't reject on 404: without this check an error page would become the labels
+      fetch("classes.txt").then((r) => {
+        if (!r.ok) throw new Error(`classes.txt: HTTP ${r.status}`);
+        return r.text();
+      }),
       ort.InferenceSession.create(MODEL_URL, { executionProviders: ["wasm"] }),
     ]);
     classes = txt.split("\n").map((s) => s.trim()).filter(Boolean);
     session = sess;
-    document.getElementById("class-list").textContent = classes.join(" · ");
-    showIdle();
-    if (COLLECT) setupCollect();
+    // The model and the label list are exported separately: a mismatch would show wrong
+    // names with no error. Check it with one blank run (which also warms up WASM).
+    const outputs = (await runModel(new Float32Array(784))).length;
+    if (outputs !== classes.length) {
+      throw new Error(`${MODEL_URL} has ${outputs} outputs but classes.txt lists ${classes.length} labels`);
+    }
   } catch (err) {
-    verdictEl.textContent = "Couldn't load the model. Serve this folder over HTTP (e.g. python -m http.server).";
+    session = null; // not ready: predict() and the benchmark stay off
     console.error(err);
+    verdictEl.textContent = location.protocol === "file:"
+      ? "Couldn't load the model. Serve this folder over HTTP (e.g. python -m http.server)."
+      : "Couldn't load the model. See the browser console for details.";
+    return;
   }
+  document.getElementById("class-list").textContent = classes.join(" · ");
+  showIdle();
+  if (COLLECT) setupCollect();
+  else if (strokes.length) predict(); // drew while the model was loading
 }
 
 init();

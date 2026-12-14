@@ -102,6 +102,8 @@ images are augmented and dropout is on.
 `torch.onnx.export` (opset 17), then ONNX Runtime in Python checks the output against PyTorch
 (max |Δlogit| 3e‑5, identical predictions). INT8 uses static QDQ quantisation calibrated on
 500 validation images, so it only uses standard operators that ONNX Runtime Web supports.
+The INT8 model is checked too (at least 97% agreement with FP32, at most 1.5 points of accuracy
+lost), and `web/` is only updated once every check passes.
 
 ### Browser preprocessing (`web/app.js`), where real‑world accuracy is won or lost
 The dataset bitmaps are white strokes on black, ~2 px wide, and every drawing is scaled so its
